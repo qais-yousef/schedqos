@@ -87,10 +87,8 @@ static void __parse_sched_qos(char *qos_tag, const cJSON *sched_qos)
 	cJSON *attr = NULL;
 	cJSON_ArrayForEach(attr, sched_qos) {
 		if (cJSON_IsNumber(attr)) {
-			LOG_INFO("   sched_qos_type: %s", attr->string);
-			parse_thread_qos_mapping_str(qos_tag, "sched_qos_type", attr->string);
-			LOG_INFO("   sched_qos_value: %d", attr->valueint);
-			parse_thread_qos_mapping_int(qos_tag, "sched_qos_value", attr->valueint);
+			LOG_INFO("   sched_qos_type: %s, value: %d", attr->string, attr->valueint);
+			parse_thread_qos_mapping_sched_qos(qos_tag, attr->string, attr->valueint, 0);
 		} else {
 			LOG_ERROR(" Unknown sched_attr type: %s", attr->string);
 		}

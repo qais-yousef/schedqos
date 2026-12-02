@@ -11,8 +11,15 @@
 static struct sched_attr sa_qos_default = {
 	.size = sizeof(struct sched_attr),
 	.sched_policy = SCHED_BATCH,
-	.sched_flags = SCHED_FLAG_RESET_ON_FORK | SCHED_FLAG_UTIL_CLAMP_MIN | SCHED_FLAG_UTIL_CLAMP_MAX | SCHED_FLAG_QOS,
+	.sched_flags = SCHED_FLAG_RESET_ON_FORK | SCHED_FLAG_UTIL_CLAMP_MIN | SCHED_FLAG_UTIL_CLAMP_MAX,
 	.sched_util_max = 1024
+};
+
+struct sched_qos_attr {
+	bool enabled;
+	uint32_t type;
+	int64_t value;
+	uint32_t cookie;
 };
 
 /*
@@ -21,6 +28,7 @@ static struct sched_attr sa_qos_default = {
 struct qos_class {
 	char *qos_tag;
 	struct sched_attr sa;
+	struct sched_qos_attr qos[SCHED_QOS_MAX];
 };
 
 static GHashTable *qos_class_registry;
@@ -69,6 +77,19 @@ static void *lookup_qos_class(const char *qos_tag)
 	return g_hash_table_lookup(qos_class_registry, qos_tag);
 }
 
+static struct qos_class *lookup_or_create_qos_class(const char *qos_tag)
+{
+	struct qos_class *class = lookup_qos_class(qos_tag);
+
+	if (!class) {
+		class = create_qos_class(qos_tag);
+		if (!class)
+			LOG_ERROR("Failed to create QoS Class %s", qos_tag);
+	}
+
+	return class;
+}
+
 
 static uint32_t char_to_policy(char *policy)
 {
@@ -105,10 +126,23 @@ static uint32_t char_to_sched_qos_type(char *sched_qos_type)
 	return SCHED_QOS_NONE;
 }
 
+static void log_sched_attr(const struct sched_attr *sa)
+{
+	LOG_VERBOSE("\t.sched_policy: %u", sa->sched_policy);
+	LOG_VERBOSE("\t.sched_flags: %lu", sa->sched_flags);
+	LOG_VERBOSE("\t.sched_nice: %d", sa->sched_nice);
+	LOG_VERBOSE("\t.sched_priority: %u", sa->sched_priority);
+	LOG_VERBOSE("\t.sched_runtime: %lu", sa->sched_runtime);
+	LOG_VERBOSE("\t.sched_deadline: %lu", sa->sched_deadline);
+	LOG_VERBOSE("\t.sched_period: %lu", sa->sched_period);
+	LOG_VERBOSE("\t.sched_util_min: %u", sa->sched_util_min);
+	LOG_VERBOSE("\t.sched_util_max: %u", sa->sched_util_max);
+}
+
 static void log_qos_tag_attr(char *qos_tag)
 {
 	struct qos_class *class;
-	struct sched_attr *sa;
+	uint32_t type;
 
 	if (!sqos_opts.verbose)
 		return;
@@ -119,85 +153,67 @@ static void log_qos_tag_attr(char *qos_tag)
 		return;
 	}
 
-	sa = &class->sa;
-
 	LOG_VERBOSE("QoS Tag %s sched_attr:", qos_tag);
-	LOG_VERBOSE("\t.sched_policy: %u", sa->sched_policy);
-	LOG_VERBOSE("\t.sched_flags: %lu", sa->sched_flags);
-	LOG_VERBOSE("\t.sched_nice: %d", sa->sched_nice);
-	LOG_VERBOSE("\t.sched_priority: %u", sa->sched_priority);
-	LOG_VERBOSE("\t.sched_runtime: %lu", sa->sched_runtime);
-	LOG_VERBOSE("\t.sched_deadline: %lu", sa->sched_deadline);
-	LOG_VERBOSE("\t.sched_period: %lu", sa->sched_period);
-	LOG_VERBOSE("\t.sched_util_min: %u", sa->sched_util_min);
-	LOG_VERBOSE("\t.sched_util_max: %u", sa->sched_util_max);
-	LOG_VERBOSE("\t.sched_qos_type: %u", sa->sched_qos_type);
-	LOG_VERBOSE("\t.sched_qos_value: %lu", sa->sched_qos_value);
-	LOG_VERBOSE("\t.sched_qos_cookie: %u", sa->sched_qos_cookie);
+	log_sched_attr(&class->sa);
+	for (type = SCHED_QOS_NONE + 1; type < SCHED_QOS_MAX; type++) {
+		if (!class->qos[type].enabled)
+			continue;
+
+		LOG_VERBOSE("\t.sched_qos_type: %u", class->qos[type].type);
+		LOG_VERBOSE("\t.sched_qos_value: %ld", class->qos[type].value);
+		LOG_VERBOSE("\t.sched_qos_cookie: %u", class->qos[type].cookie);
+	}
 }
 
 static void log_thread_attr(pid_t pid)
 {
 	struct sched_attr sa = {};
+	uint32_t type;
 
 	if (!sqos_opts.verbose)
 		return;
 
-	sa.sched_qos_type = SCHED_QOS_RAMPUP_MULTIPLIER;
-	sched_getattr(pid, &sa, sizeof(struct sched_attr), 0);
+	if (sched_getattr(pid, &sa, sizeof(struct sched_attr), 0) < 0)
+		return;
 
 	LOG_VERBOSE("%d sched_attr:", pid);
-	LOG_VERBOSE("\t.sched_policy: %u", sa.sched_policy);
-	LOG_VERBOSE("\t.sched_flags: %lu", sa.sched_flags);
-	LOG_VERBOSE("\t.sched_nice: %d", sa.sched_nice);
-	LOG_VERBOSE("\t.sched_priority: %u", sa.sched_priority);
-	LOG_VERBOSE("\t.sched_runtime: %lu", sa.sched_runtime);
-	LOG_VERBOSE("\t.sched_deadline: %lu", sa.sched_deadline);
-	LOG_VERBOSE("\t.sched_period: %lu", sa.sched_period);
-	LOG_VERBOSE("\t.sched_util_min: %u", sa.sched_util_min);
-	LOG_VERBOSE("\t.sched_util_max: %u", sa.sched_util_max);
-	LOG_VERBOSE("\t.sched_qos_type: %u", sa.sched_qos_type);
-	LOG_VERBOSE("\t.sched_qos_value: %lu", sa.sched_qos_value);
-	LOG_VERBOSE("\t.sched_qos_cookie: %u", sa.sched_qos_cookie);
+	log_sched_attr(&sa);
+
+	for (type = SCHED_QOS_NONE + 1; type < SCHED_QOS_MAX; type++) {
+		memset(&sa, 0, sizeof(sa));
+		sa.sched_qos_type = type;
+		if (sched_getattr(pid, &sa, sizeof(struct sched_attr), 0) < 0)
+			continue;
+
+		LOG_VERBOSE("\t.sched_qos_type: %u", sa.sched_qos_type);
+		LOG_VERBOSE("\t.sched_qos_value: %ld", sa.sched_qos_value);
+		LOG_VERBOSE("\t.sched_qos_cookie: %u", sa.sched_qos_cookie);
+	}
 }
 
 void parse_thread_qos_mapping_str(char *qos_tag, char *attr, char *value)
 {
-	struct qos_class *class;
+	struct qos_class *class = lookup_or_create_qos_class(qos_tag);
 	struct sched_attr *sa;
 
-	class = lookup_qos_class(qos_tag);
-	if (!class) {
-		class = create_qos_class(qos_tag);
-		if (!class) {
-			LOG_ERROR("Failed to create QoS Class %s", qos_tag);
-			return;
-		}
-	}
+	if (!class)
+		return;
 
 	sa = &class->sa;
 
 	if (strcmp(attr, "sched_policy") == 0)
 		sa->sched_policy = char_to_policy(value);
-	else if (strcmp(attr, "sched_qos_type") == 0)
-		sa->sched_qos_type = char_to_sched_qos_type(value);
 	else
 		LOG_ERROR("Unknown str sched_attr: %s", attr);
 }
 
 void parse_thread_qos_mapping_int(char *qos_tag, char *attr, int value)
 {
-	struct qos_class *class;
+	struct qos_class *class = lookup_or_create_qos_class(qos_tag);
 	struct sched_attr *sa;
 
-	class = lookup_qos_class(qos_tag);
-	if (!class) {
-		class = create_qos_class(qos_tag);
-		if (!class) {
-			LOG_ERROR("Failed to create QoS Class %s", qos_tag);
-			return;
-		}
-	}
+	if (!class)
+		return;
 
 	sa = &class->sa;
 
@@ -215,39 +231,44 @@ void parse_thread_qos_mapping_int(char *qos_tag, char *attr, int value)
 		sa->sched_util_min = value;
 	else if (strcmp(attr, "sched_util_max") == 0)
 		sa->sched_util_max = value;
-	else if (strcmp(attr, "sched_qos_value") == 0)
-		sa->sched_qos_value = value;
 	else
 		LOG_ERROR("Unknown int sched_attr: %s", attr);
 }
 
-void apply_thread_qos_tag(pid_t pid, const char *comm, char *qos_tag, uint64_t period)
+void parse_thread_qos_mapping_sched_qos(char *qos_tag, char *qos_type, int64_t value, uint32_t cookie)
 {
-	struct qos_class *class;
-	struct sched_attr *sa;
+	struct qos_class *class = lookup_or_create_qos_class(qos_tag);
+	uint32_t type;
+
+	if (!class)
+		return;
+
+	type = char_to_sched_qos_type(qos_type);
+	if (type == SCHED_QOS_NONE || type >= SCHED_QOS_MAX)
+		return;
+
+	class->qos[type].enabled = true;
+	class->qos[type].type = type;
+	class->qos[type].value = value;
+	class->qos[type].cookie = cookie;
+}
+
+static int do_sched_setattr(pid_t pid, struct sched_attr *sa)
+{
 	int ret;
 
-	class = lookup_qos_class(qos_tag);
-	if (!class) {
-		LOG_ERROR("QoS Class %s doesn't exist", qos_tag);
-	}
-
-	sa = &class->sa;
-
-	log_qos_tag_attr(qos_tag);
-	log_thread_attr(pid);
-
-	LOG_INFO("Applying QoS Tag %s for %d %s", qos_tag, pid, comm);
 retry:
 	ret = sched_setattr(pid, sa, 0);
 	if (ret && errno == E2BIG) {
 		switch (sa->size) {
-		case SCHED_ATTR_SIZE_VER1:
+		case SCHED_ATTR_SIZE_VER2:
 			LOG_VERBOSE("Kernel doesn't support SCHED_ATTR_SIZE_VER2, reverting to VER1");
+			sa->size = SCHED_ATTR_SIZE_VER1;
 			sa->sched_flags &= ~SCHED_FLAG_QOS;
 			goto retry;
-		case SCHED_ATTR_SIZE_VER0:
+		case SCHED_ATTR_SIZE_VER1:
 			LOG_VERBOSE("Kernel doesn't support SCHED_ATTR_SIZE_VER1, reverting to VER0");
+			sa->size = SCHED_ATTR_SIZE_VER0;
 			sa->sched_flags &= ~SCHED_FLAG_UTIL_CLAMP_MIN;
 			sa->sched_flags &= ~SCHED_FLAG_UTIL_CLAMP_MAX;
 			sa->sched_flags &= ~SCHED_FLAG_QOS;
@@ -259,6 +280,54 @@ retry:
 	}
 	if (ret)
 		LOG_ERROR("Failed to change sched_attr for %d: %d", pid, errno);
+
+	return ret;
+}
+
+void apply_thread_qos_tag(pid_t pid, const char *comm, char *qos_tag, uint64_t period)
+{
+	bool applied_base = false;
+	struct qos_class *class;
+	struct sched_attr sa;
+	uint32_t type;
+
+	class = lookup_qos_class(qos_tag);
+	if (!class) {
+		LOG_ERROR("QoS Class %s doesn't exist", qos_tag);
+		return;
+	}
+
+	log_qos_tag_attr(qos_tag);
+	log_thread_attr(pid);
+
+	LOG_INFO("Applying QoS Tag %s for %d %s", qos_tag, pid, comm);
+
+	for (type = SCHED_QOS_NONE + 1; type < SCHED_QOS_MAX; type++) {
+		if (!class->qos[type].enabled)
+			continue;
+
+		if (!applied_base) {
+			sa = class->sa;
+			sa.sched_flags |= SCHED_FLAG_QOS;
+			applied_base = true;
+		} else {
+			memset(&sa, 0, sizeof(sa));
+			sa.size = sizeof(struct sched_attr);
+			sa.sched_flags = SCHED_FLAG_KEEP_POLICY | SCHED_FLAG_KEEP_PARAMS | SCHED_FLAG_QOS;
+		}
+
+		sa.sched_qos_type = class->qos[type].type;
+		sa.sched_qos_value = class->qos[type].value;
+		sa.sched_qos_cookie = class->qos[type].cookie;
+
+		if (do_sched_setattr(pid, &sa) || !(sa.sched_flags & SCHED_FLAG_QOS))
+			break;
+	}
+
+	if (!applied_base) {
+		sa = class->sa;
+		do_sched_setattr(pid, &sa);
+	}
 
 	log_thread_attr(pid);
 }

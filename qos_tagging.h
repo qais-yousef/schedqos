@@ -29,6 +29,7 @@
 
 void parse_thread_qos_mapping_str(char *qos_tag, char *attr, char *value);
 void parse_thread_qos_mapping_int(char *qos_tag, char *attr, int value);
+void parse_thread_qos_mapping_sched_qos(char *qos_tag, char *qos_type, int64_t value, uint32_t cookie);
 void apply_thread_qos_tag(pid_t pid, const char *comm, char *qos_tag, uint64_t period);
 void init_qos_tagging(void);
 void deinit_qos_tagging(void);
