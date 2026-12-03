@@ -114,7 +114,7 @@ static uint32_t char_to_policy(char *policy)
 		return SCHED_OTHER;
 }
 
-static uint32_t char_to_sched_qos_type(char *sched_qos_type)
+uint32_t char_to_sched_qos_type(const char *sched_qos_type)
 {
 	if (!sched_qos_type)
 		return SCHED_QOS_NONE;
@@ -284,17 +284,31 @@ retry:
 	return ret;
 }
 
-void apply_thread_qos_tag(pid_t pid, const char *comm, char *qos_tag, uint64_t period)
+void apply_thread_qos_tag(pid_t pid, const char *comm, char *qos_tag, uint64_t period,
+			  const struct sched_qos_cookie *cookies, size_t nr_cookies)
 {
-	bool applied_base = false;
+	struct sched_qos_attr qos[SCHED_QOS_MAX];
 	struct qos_class *class;
+	bool applied_base = false;
 	struct sched_attr sa;
 	uint32_t type;
+	size_t i;
 
 	class = lookup_qos_class(qos_tag);
 	if (!class) {
 		LOG_ERROR("QoS Class %s doesn't exist", qos_tag);
 		return;
+	}
+
+	memcpy(qos, class->qos, sizeof(qos));
+	for (i = 0; i < nr_cookies; i++) {
+		type = cookies[i].type;
+		if (type == SCHED_QOS_NONE || type >= SCHED_QOS_MAX)
+			continue;
+
+		qos[type].enabled = true;
+		qos[type].type = type;
+		qos[type].cookie = cookies[i].cookie;
 	}
 
 	log_qos_tag_attr(qos_tag);
@@ -303,7 +317,7 @@ void apply_thread_qos_tag(pid_t pid, const char *comm, char *qos_tag, uint64_t p
 	LOG_INFO("Applying QoS Tag %s for %d %s", qos_tag, pid, comm);
 
 	for (type = SCHED_QOS_NONE + 1; type < SCHED_QOS_MAX; type++) {
-		if (!class->qos[type].enabled)
+		if (!qos[type].enabled)
 			continue;
 
 		if (!applied_base) {
@@ -316,9 +330,9 @@ void apply_thread_qos_tag(pid_t pid, const char *comm, char *qos_tag, uint64_t p
 			sa.sched_flags = SCHED_FLAG_KEEP_POLICY | SCHED_FLAG_KEEP_PARAMS | SCHED_FLAG_QOS;
 		}
 
-		sa.sched_qos_type = class->qos[type].type;
-		sa.sched_qos_value = class->qos[type].value;
-		sa.sched_qos_cookie = class->qos[type].cookie;
+		sa.sched_qos_type = qos[type].type;
+		sa.sched_qos_value = qos[type].value;
+		sa.sched_qos_cookie = qos[type].cookie;
 
 		if (do_sched_setattr(pid, &sa) || !(sa.sched_flags & SCHED_FLAG_QOS))
 			break;

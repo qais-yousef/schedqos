@@ -16,22 +16,87 @@
 #define SCHED_PROFILES_FILE	"sched_profiles.json"
 
 
+static void __parse_cookie_entry(const void *app, const char *comm, const cJSON *cookie, bool is_def)
+{
+	cJSON *name;
+	cJSON *qos;
+
+	if (!cJSON_IsObject(cookie))
+		return;
+
+	qos = cJSON_GetObjectItemCaseSensitive(cookie, "qos");
+	name = cJSON_GetObjectItemCaseSensitive(cookie, "name");
+	if (!cJSON_IsString(qos) || !cJSON_IsString(name)) {
+		LOG_ERROR("Cookie entry must have string 'qos' and 'name'");
+		return;
+	}
+
+	if (is_def)
+		add_app_local_cookie_def(app, qos->valuestring, name->valuestring);
+	else if (comm)
+		add_thread_cookie(app, comm, qos->valuestring, name->valuestring);
+	else
+		add_app_cookie(app, qos->valuestring, name->valuestring);
+}
+
+static void __parse_cookies(const void *app, const char *comm, const cJSON *node, bool is_def)
+{
+	cJSON *cookie;
+	cJSON *item;
+
+	cookie = cJSON_GetObjectItemCaseSensitive(node, "cookie");
+	if (cJSON_IsObject(cookie))
+		__parse_cookie_entry(app, comm, cookie, is_def);
+
+	cookie = cJSON_GetObjectItemCaseSensitive(node, "cookies");
+	if (cJSON_IsArray(cookie)) {
+		cJSON_ArrayForEach(item, cookie)
+			__parse_cookie_entry(app, comm, item, is_def);
+	} else if (cJSON_IsObject(cookie)) {
+		__parse_cookie_entry(app, comm, cookie, is_def);
+	}
+}
+
+static void __parse_thread_qos_obj(const void *app, const char *comm, const cJSON *obj)
+{
+	cJSON *sched_qos;
+	cJSON *qos;
+
+	qos = cJSON_GetObjectItemCaseSensitive(obj, "qos");
+	if (cJSON_IsString(qos)) {
+		LOG_INFO("	- %s: %s", comm, qos->valuestring);
+		add_thread_qos_tag(app, comm, qos->valuestring);
+	}
+
+	__parse_cookies(app, comm, obj, false);
+
+	sched_qos = cJSON_GetObjectItemCaseSensitive(obj, "sched_qos");
+	if (cJSON_IsObject(sched_qos))
+		__parse_cookies(app, comm, sched_qos, false);
+}
+
 static void __parse_thread_qos(const void *app, const cJSON *thread_qos)
 {
-	LOG_INFO("  Thread QoS Settings:");
 	cJSON *thread = NULL;
+
+	LOG_INFO("  Thread QoS Settings:");
 	cJSON_ArrayForEach(thread, thread_qos) {
 		if (cJSON_IsArray(thread)) {
 			cJSON *qos = NULL;
+
 			cJSON_ArrayForEach(qos, thread) {
 				if (cJSON_IsString(qos)) {
 					LOG_INFO("	- %s: %s", thread->string, qos->valuestring);
 					add_thread_qos_tag(app, thread->string, qos->valuestring);
+				} else if (cJSON_IsObject(qos)) {
+					__parse_thread_qos_obj(app, thread->string, qos);
 				}
 			}
 		} else if (cJSON_IsString(thread)) {
 			LOG_INFO("	- %s: %s", thread->string, thread->valuestring);
 			add_thread_qos_tag(app, thread->string, thread->valuestring);
+		} else if (cJSON_IsObject(thread)) {
+			__parse_thread_qos_obj(app, thread->string, thread);
 		}
 	}
 }
@@ -73,6 +138,12 @@ static void __parse_app_config(const char *json_string)
 			LOG_INFO("  QoS: %s", qos->valuestring);
 			add_app_qos_tag(app, qos->valuestring);
 		}
+
+		__parse_cookies(app, NULL, app_node, true);
+
+		cJSON *sched_qos = cJSON_GetObjectItemCaseSensitive(app_node, "sched_qos");
+		if (cJSON_IsObject(sched_qos))
+			__parse_cookies(app, NULL, sched_qos, false);
 
 		cJSON *thread_qos = cJSON_GetObjectItemCaseSensitive(app_node, "thread_qos");
 		if (cJSON_IsObject(thread_qos))

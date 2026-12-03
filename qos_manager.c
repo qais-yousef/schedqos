@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /* Copyright (C) 2026 Qais Yousef */
+#include "sched_attr.h"	/* Must before glib.h include to avoid compilation errors. */
+
 #include <fnmatch.h>
 #include <glib.h>
 #include <stdbool.h>
 #include <stdio.h>
 
+#include "qos_cookie.h"
 #include "qos_manager.h"
 #include "qos_tagging.h"
 
@@ -16,6 +19,7 @@
 struct app_instance {
 	char *cmdline;
 	pid_t tgid;
+	void *cookie_registry;
 };
 
 /*
@@ -24,6 +28,7 @@ struct app_instance {
 struct thread_qos {
 	char *comm;
 	char *qos_tag;
+	void *cookies;
 };
 
 /*
@@ -34,6 +39,8 @@ struct app_config {
 	char *qos_tag;		/* Default QOS tag for all tasks if not explicitly specified */
 	uint64_t period;		/* period in ns */
 	GHashTable *threads_registry;
+	void *local_cookie_defs;
+	void *cookies;
 };
 
 static GHashTable *app_config_registry;
@@ -43,6 +50,8 @@ static GHashTable *app_instance_registry;
 static void free_thread_qos(gpointer data)
 {
 	struct thread_qos *thread = (struct thread_qos *)data;
+
+	destroy_cookie_def_list(thread->cookies);
 	g_free(thread->comm);
 	g_free(thread->qos_tag);
 	g_free(thread);
@@ -80,6 +89,8 @@ static void free_app_config(gpointer data)
 {
 	struct app_config *app = (struct app_config *)data;
 	destroy_threads_registry(app);
+	destroy_cookie_def_list(app->local_cookie_defs);
+	destroy_cookie_def_list(app->cookies);
 	g_free(app->cmdline);
 	g_free(app->qos_tag);
 	g_free(app);
@@ -136,6 +147,8 @@ static void* lookup_app_config(const char *cmdline)
 static void free_app_instance(gpointer data)
 {
 	struct app_instance *app = (struct app_instance *)data;
+
+	destroy_instance_cookie_registry(app->cookie_registry);
 	g_free(app->cmdline);
 	g_free(app);
 }
@@ -183,6 +196,7 @@ bool add_app_qos_tag(const void *app, char *qos_tag)
 {
 	struct app_config *_app = (struct app_config *)app;
 
+	g_free(_app->qos_tag);
 	_app->qos_tag = g_strdup(qos_tag);
 
 	LOG_INFO("Set App QoS Tag to %s", qos_tag);
@@ -190,20 +204,84 @@ bool add_app_qos_tag(const void *app, char *qos_tag)
 	return true;
 }
 
+bool add_app_local_cookie_def(const void *app, const char *qos_type, const char *name)
+{
+	struct app_config *_app = (struct app_config *)app;
+
+	if (!append_cookie_def(&_app->local_cookie_defs, qos_type, name)) {
+		LOG_ERROR("Failed to add local cookie def (%s, %s)", qos_type, name);
+		return false;
+	}
+
+	LOG_INFO("Add App Local Cookie Def (%s, %s)", qos_type, name);
+
+	return true;
+}
+
+bool add_app_cookie(const void *app, const char *qos_type, const char *name)
+{
+	struct app_config *_app = (struct app_config *)app;
+
+	if (!append_cookie_def(&_app->cookies, qos_type, name)) {
+		LOG_ERROR("Failed to add app cookie (%s, %s)", qos_type, name);
+		return false;
+	}
+
+	LOG_INFO("Add App Cookie (%s, %s)", qos_type, name);
+
+	return true;
+}
+
+static struct thread_qos *lookup_or_create_thread_qos(struct app_config *app, const char *comm)
+{
+	struct thread_qos *thread;
+
+	thread = g_hash_table_lookup(app->threads_registry, comm);
+	if (thread)
+		return thread;
+
+	thread = g_new0(struct thread_qos, 1);
+	if (!thread)
+		return NULL;
+
+	thread->comm = g_strdup(comm);
+	g_hash_table_insert(app->threads_registry, g_strdup(comm), thread);
+
+	return thread;
+}
+
 bool add_thread_qos_tag(const void *app, const char *comm, char *qos_tag)
 {
 	struct app_config *_app = (struct app_config *)app;
-	struct thread_qos *thread = g_new0(struct thread_qos, 1);
+	struct thread_qos *thread;
 
+	thread = lookup_or_create_thread_qos(_app, comm);
 	if (!thread)
-		return false;;
+		return false;
 
-	thread->comm = g_strdup(comm);
+	g_free(thread->qos_tag);
 	thread->qos_tag = g_strdup(qos_tag);
 
 	LOG_INFO("Add QoS Tag for %s: %s", comm, qos_tag);
 
-	g_hash_table_insert(_app->threads_registry, g_strdup(comm), thread);
+	return true;
+}
+
+bool add_thread_cookie(const void *app, const char *comm, const char *qos_type, const char *name)
+{
+	struct app_config *_app = (struct app_config *)app;
+	struct thread_qos *thread;
+
+	thread = lookup_or_create_thread_qos(_app, comm);
+	if (!thread)
+		return false;
+
+	if (!append_cookie_def(&thread->cookies, qos_type, name)) {
+		LOG_ERROR("Failed to add thread cookie (%s, %s) for %s", qos_type, name, comm);
+		return false;
+	}
+
+	LOG_INFO("Add Thread Cookie for %s: (%s, %s)", comm, qos_type, name);
 
 	return true;
 }
@@ -243,6 +321,7 @@ void *create_app_config(const char *cmdline)
 void create_app_instance(const pid_t tgid)
 {
 	struct app_instance *app = g_new0(struct app_instance, 1);
+	struct app_config *cfg;
 
 	if (!app)
 		return;
@@ -258,6 +337,11 @@ void create_app_instance(const pid_t tgid)
 		return;
 	}
 	app->tgid = tgid;
+
+	cfg = lookup_app_config(app->cmdline);
+	if (cfg)
+		app->cookie_registry = create_instance_cookie_registry(cfg->local_cookie_defs,
+								       app->tgid, app->cmdline);
 
 	g_hash_table_insert(app_instance_registry, GINT_TO_POINTER(tgid), app);
 
@@ -278,10 +362,13 @@ void destroy_app_instance(const pid_t tgid)
 
 bool apply_thread_qos(pid_t pid, pid_t tgid, const char *comm)
 {
+	struct sched_qos_cookie cookies[SCHED_QOS_MAX];
 	char *qos_tag = "QOS_DEFAULT";
 	struct app_instance *appi;
 	struct thread_qos *thread;
+	void *cookie_defs = NULL;
 	struct app_config *app;
+	size_t nr_cookies = 0;
 	uint64_t period = 0;
 	int ret = false;
 
@@ -307,18 +394,27 @@ bool apply_thread_qos(pid_t pid, pid_t tgid, const char *comm)
 
 	qos_tag = app->qos_tag;
 	period = app->period;
+	cookie_defs = app->cookies;
 
 	thread = lookup_thread(app, comm);
 	if (!thread)
-		goto out;
+		goto resolve;
 
-	qos_tag = thread->qos_tag;
+	if (thread->qos_tag)
+		qos_tag = thread->qos_tag;
+	if (thread->cookies)
+		cookie_defs = thread->cookies;
 	ret = true;
+
+resolve:
+	nr_cookies = resolve_instance_cookies(appi->cookie_registry, cookie_defs,
+					      appi->tgid, appi->cmdline,
+					      cookies, SCHED_QOS_MAX);
 
 out:
 	LOG_INFO("Applying QoS Tag %s for %d:%d %s", qos_tag, pid, tgid, comm);
 
-	apply_thread_qos_tag(pid, comm, qos_tag, period);
+	apply_thread_qos_tag(pid, comm, qos_tag, period, cookies, nr_cookies);
 
 	return ret;
 }
