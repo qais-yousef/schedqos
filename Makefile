@@ -24,7 +24,7 @@ INSTALL_DATA = $(INSTALL) -m 644
 
 SRC := schedqos.c parse_argp.c configs_parser.c $(CJSON_SRC) \
        netlink_monitor.c qos_manager.c utils.c qos_tagging.c \
-       sched_profiles.c
+       sched_profiles.c qos_cookie.c
 OBJS :=$(subst .c,.o,$(SRC))
 
 ifneq ($(STATIC),)
