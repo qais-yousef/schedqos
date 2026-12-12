@@ -61,8 +61,8 @@ struct sched_attr {
 	uint32_t sched_util_max;
 
 	uint32_t sched_qos_type;
-	int64_t sched_qos_value;
 	uint32_t sched_qos_cookie;
+	int64_t sched_qos_value;
 
 };
 
