@@ -82,6 +82,7 @@ install: $(SCHEDQOS)
 	$(INSTALL) -d $(DESTDIR)$(BINDIR)
 	$(INSTALL_PROGRAM) $(SCHEDQOS) $(DESTDIR)$(BINDIR)/$(SCHEDQOS)
 	$(INSTALL) -d $(CONFIGSDIR)/app_configs
+	$(INSTALL) -d $(CONFIGSDIR)/global_cookies
 	for config in $(shell ls ./configs/*.json);			\
 	do								\
 		$(INSTALL_DATA) $$config $(CONFIGSDIR);			\
@@ -89,6 +90,10 @@ install: $(SCHEDQOS)
 	for config in $(shell ls ./configs/app_configs/*.json);		\
 	do								\
 		$(INSTALL_DATA) $$config $(CONFIGSDIR)/app_configs;	\
+	done
+	for config in $(wildcard ./configs/global_cookies/*.json);	\
+	do								\
+		$(INSTALL_DATA) $$config $(CONFIGSDIR)/global_cookies;	\
 	done
 
 uninstall:

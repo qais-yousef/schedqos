@@ -117,6 +117,7 @@ static int start_schedqosd(void)
 
 	init_qos_manager();
 	init_qos_tagging();
+	parse_global_cookies();
 	parse_app_configs();
 	parse_qos_mappings();
 	/* schedqosd assumes qos sched_profile, apply automatically */

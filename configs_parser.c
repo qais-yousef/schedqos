@@ -7,40 +7,71 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "qos_cookie.h"
 #include "qos_manager.h"
 #include "qos_tagging.h"
 #include "sched_profiles.h"
 
 #define APP_CONFIGS_PATH	"app_configs"
+#define GLOBAL_COOKIES_PATH	"global_cookies"
 #define QOS_MAPPINGS_FILE	"qos_mappings.json"
 #define SCHED_PROFILES_FILE	"sched_profiles.json"
 
 
-static void __parse_cookie_entry(const void *app, const char *comm, const cJSON *cookie, bool is_def)
+static bool __parse_cookie_tuple(const cJSON *cookie, const char **qos, const char **name)
 {
 	if (!cJSON_IsObject(cookie))
+		return false;
+
+	cJSON *qos_node = cJSON_GetObjectItemCaseSensitive(cookie, "qos");
+	cJSON *name_node = cJSON_GetObjectItemCaseSensitive(cookie, "name");
+	if (!cJSON_IsString(qos_node) || !cJSON_IsString(name_node)) {
+		LOG_ERROR("Cookie entry must have string 'qos' and 'name'");
+		return false;
+	}
+
+	*qos = qos_node->valuestring;
+	*name = name_node->valuestring;
+	return true;
+}
+
+static void __parse_cookie_entry(const void *app, const char *comm, const cJSON *cookie, bool is_def)
+{
+	bool is_global = false;
+	const char *name;
+	const char *qos;
+
+	if (!__parse_cookie_tuple(cookie, &qos, &name))
 		return;
 
-	cJSON *qos = cJSON_GetObjectItemCaseSensitive(cookie, "qos");
-	cJSON *name = cJSON_GetObjectItemCaseSensitive(cookie, "name");
-	if (!cJSON_IsString(qos) || !cJSON_IsString(name)) {
-		LOG_ERROR("Cookie entry must have string 'qos' and 'name'");
-		return;
+	if (!is_def) {
+		cJSON *scope = cJSON_GetObjectItemCaseSensitive(cookie, "scope");
+		if (scope) {
+			if (!cJSON_IsString(scope)) {
+				LOG_ERROR("Cookie 'scope' must be 'local' or 'global'");
+				return;
+			}
+			if (strcmp(scope->valuestring, "global") == 0) {
+				is_global = true;
+			} else if (strcmp(scope->valuestring, "local") != 0) {
+				LOG_ERROR("Unknown cookie scope '%s'", scope->valuestring);
+				return;
+			}
+		}
 	}
 
 	if (is_def)
-		add_app_local_cookie(app, qos->valuestring, name->valuestring);
+		add_app_local_cookie(app, qos, name);
 	else if (comm)
-		add_thread_cookie(app, comm, qos->valuestring, name->valuestring);
+		add_thread_cookie(app, comm, qos, name, is_global);
 	else
-		add_app_cookie(app, qos->valuestring, name->valuestring);
+		add_app_cookie(app, qos, name, is_global);
 }
 
 static void __parse_cookie_node(const void *app, const char *comm, const cJSON *node, bool is_def)
 {
 	if (cJSON_IsArray(node)) {
-		cJSON *item;
-
+		cJSON *item = NULL;
 		cJSON_ArrayForEach(item, node)
 			__parse_cookie_entry(app, comm, item, is_def);
 	} else if (cJSON_IsObject(node)) {
@@ -354,38 +385,85 @@ error:
 	return NULL;
 }
 
-/*
- * Iterate and read app config files.
- */
-void parse_app_configs(void)
+static void __parse_global_cookies(const char *json_string)
+{
+	cJSON *root = cJSON_Parse(json_string);
+	if (!root) {
+		LOG_ERROR("Invalid JSON format");
+		return;
+	}
+
+	const char *name;
+	const char *qos;
+
+	if (cJSON_IsArray(root)) {
+		cJSON *item = NULL;
+		cJSON_ArrayForEach(item, root) {
+			if (__parse_cookie_tuple(item, &qos, &name))
+				add_global_cookie(qos, name);
+		}
+	} else if (cJSON_IsObject(root)) {
+		cJSON *list = cJSON_GetObjectItemCaseSensitive(root, "global_cookies");
+		if (!list)
+			list = cJSON_GetObjectItemCaseSensitive(root, "cookies");
+
+		if (cJSON_IsArray(list)) {
+			cJSON *item = NULL;
+			cJSON_ArrayForEach(item, list) {
+				if (__parse_cookie_tuple(item, &qos, &name))
+					add_global_cookie(qos, name);
+			}
+		} else if (__parse_cookie_tuple(root, &qos, &name)) {
+			add_global_cookie(qos, name);
+		}
+	}
+
+	cJSON_Delete(root);
+}
+
+static void parse_configs_dir(const char *subdir, void (*parse_fn)(const char *))
 {
 	char full_path[1024];
 	struct dirent *entry;
 	DIR *dp;
 
-	snprintf(full_path, sizeof(full_path), "%s/%s", sqos_opts.configs_path, APP_CONFIGS_PATH);
+	snprintf(full_path, sizeof(full_path), "%s/%s", sqos_opts.configs_path, subdir);
 
 	dp = opendir(full_path);
-	if (dp == NULL) {
-		perror("opendir");
+	if (dp == NULL)
 		return;
-	}
 
 	while ((entry = readdir(dp))) {
 		if (is_json_file(entry->d_name)) {
+			char *contents;
 
-			snprintf(full_path, sizeof(full_path), "%s/%s", APP_CONFIGS_PATH, entry->d_name);
-
+			snprintf(full_path, sizeof(full_path), "%s/%s", subdir, entry->d_name);
 			LOG_INFO("processing: %s", full_path);
 
-			char *app_config = read_config_file(full_path);
-			if (app_config) {
-				__parse_app_config(app_config);
-				free(app_config);
+			contents = read_config_file(full_path);
+			if (contents) {
+				parse_fn(contents);
+				free(contents);
 			}
 		}
 	}
 	closedir(dp);
+}
+
+/*
+ * Iterate and read global cookie files.
+ */
+void parse_global_cookies(void)
+{
+	parse_configs_dir(GLOBAL_COOKIES_PATH, __parse_global_cookies);
+}
+
+/*
+ * Iterate and read app config files.
+ */
+void parse_app_configs(void)
+{
+	parse_configs_dir(APP_CONFIGS_PATH, __parse_app_config);
 }
 
 /*

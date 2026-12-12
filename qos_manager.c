@@ -173,10 +173,12 @@ void init_qos_manager(void)
 {
 	create_app_config_registry();
 	create_app_instance_registry();
+	init_qos_cookie();
 }
 
 void deinit_qos_manager(void)
 {
+	deinit_qos_cookie();
 	destroy_app_config_registry();
 	destroy_app_instance_registry();
 }
@@ -208,7 +210,7 @@ bool add_app_local_cookie(const void *app, const char *qos_type, const char *nam
 {
 	struct app_config *_app = (struct app_config *)app;
 
-	if (!append_cookie(&_app->local_cookies, qos_type, name)) {
+	if (!append_cookie(&_app->local_cookies, qos_type, name, false)) {
 		LOG_ERROR("Failed to add local cookie (%s, %s)", qos_type, name);
 		return false;
 	}
@@ -218,16 +220,16 @@ bool add_app_local_cookie(const void *app, const char *qos_type, const char *nam
 	return true;
 }
 
-bool add_app_cookie(const void *app, const char *qos_type, const char *name)
+bool add_app_cookie(const void *app, const char *qos_type, const char *name, bool is_global)
 {
 	struct app_config *_app = (struct app_config *)app;
 
-	if (!append_cookie(&_app->cookies, qos_type, name)) {
+	if (!append_cookie(&_app->cookies, qos_type, name, is_global)) {
 		LOG_ERROR("Failed to add app cookie (%s, %s)", qos_type, name);
 		return false;
 	}
 
-	LOG_INFO("Add App Cookie (%s, %s)", qos_type, name);
+	LOG_INFO("Add App Cookie (%s, %s) [%s]", qos_type, name, is_global ? "global" : "local");
 
 	return true;
 }
@@ -267,7 +269,7 @@ bool add_thread_qos_tag(const void *app, const char *comm, char *qos_tag)
 	return true;
 }
 
-bool add_thread_cookie(const void *app, const char *comm, const char *qos_type, const char *name)
+bool add_thread_cookie(const void *app, const char *comm, const char *qos_type, const char *name, bool is_global)
 {
 	struct app_config *_app = (struct app_config *)app;
 	struct thread_qos *thread;
@@ -276,12 +278,13 @@ bool add_thread_cookie(const void *app, const char *comm, const char *qos_type, 
 	if (!thread)
 		return false;
 
-	if (!append_cookie(&thread->cookies, qos_type, name)) {
+	if (!append_cookie(&thread->cookies, qos_type, name, is_global)) {
 		LOG_ERROR("Failed to add thread cookie (%s, %s) for %s", qos_type, name, comm);
 		return false;
 	}
 
-	LOG_INFO("Add Thread Cookie for %s: (%s, %s)", comm, qos_type, name);
+	LOG_INFO("Add Thread Cookie for %s: (%s, %s) [%s]",
+		 comm, qos_type, name, is_global ? "global" : "local");
 
 	return true;
 }
@@ -407,9 +410,9 @@ bool apply_thread_qos(pid_t pid, pid_t tgid, const char *comm)
 	ret = true;
 
 resolve:
-	nr_cookies = resolve_instance_cookies(appi->cookie_registry, cookie_defs,
-					      appi->tgid, appi->cmdline,
-					      cookies, SCHED_QOS_MAX);
+	nr_cookies = resolve_cookies(appi->cookie_registry, cookie_defs,
+				     appi->tgid, appi->cmdline,
+				     cookies, SCHED_QOS_MAX);
 
 out:
 	LOG_INFO("Applying QoS Tag %s for %d:%d %s", qos_tag, pid, tgid, comm);
