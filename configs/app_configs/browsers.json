@@ -1,7 +1,30 @@
 {
 	"chrome": {
 		"period": 16000000,
-		"qos": "QOS_USER_INTERACTIVE"
+		"qos": "QOS_USER_INTERACTIVE",
+		"local_cookies": [
+			{
+				"qos": "SCHED_QOS_RAMPUP_MULTIPLIER",
+				"name": "chrome_cookie"
+			},
+			{
+				"qos": "SCHED_QOS_RAMPUP_MULTIPLIER",
+				"name": "chrome_renderer_cookie"
+			}
+		],
+		"cookie": {
+			"qos": "SCHED_QOS_RAMPUP_MULTIPLIER",
+			"name": "chrome_cookie"
+		},
+		"thread_qos": {
+			"Chrome_ChildIOT": {
+				"qos": "QOS_USER_INTERACTIVE_LL",
+				"cookie": {
+					"qos": "SCHED_QOS_RAMPUP_MULTIPLIER",
+					"name": "chrome_renderer_cookie"
+				}
+			}
+		}
 	},
 	"com.android.chrome*": {
 		"period": 16000000,
@@ -9,6 +32,11 @@
 	},
 	"firefox": {
 		"period": 16000000,
-		"qos": "QOS_USER_INTERACTIVE"
+		"qos": "QOS_USER_INTERACTIVE",
+		"cookie": {
+			"scope": "global",
+			"qos": "SCHED_QOS_RAMPUP_MULTIPLIER",
+			"name": "browser_shared_cookie"
+		}
 	}
 }

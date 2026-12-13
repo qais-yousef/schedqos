@@ -1,0 +1,6 @@
+[
+	{
+		"qos": "SCHED_QOS_RAMPUP_MULTIPLIER",
+		"name": "browser_shared_cookie"
+	}
+]
