@@ -12,8 +12,8 @@
 #include "sched_profiles.h"
 
 #define APP_CONFIGS_PATH	"app_configs"
-#define QOS_MAPPINGS_FILE	"qos_mappings.json"
-#define SCHED_PROFILES_FILE	"sched_profiles.json"
+#define QOS_MAPPINGS_PATH	"qos_mappings"
+#define SCHED_PROFILES_PATH	"sched_profiles"
 
 
 static void __parse_thread_qos(const void *app, const cJSON *thread_qos)
@@ -271,7 +271,7 @@ static bool is_json_file(const char *filename) {
 
 /* Convert json to a string to be consumed by cJSON */
 static char *read_config_file(const char *config) {
-	char full_path[1024];
+	char full_path[2048];
 	FILE *fp;
 
 	snprintf(full_path, sizeof(full_path), "%s/%s", sqos_opts.configs_path, config);
@@ -299,16 +299,13 @@ error:
 	return NULL;
 }
 
-/*
- * Iterate and read app config files.
- */
-void parse_app_configs(void)
+static void parse_configs_dir(const char *subdir, void (*parse_fn)(const char *))
 {
 	char full_path[1024];
 	struct dirent *entry;
 	DIR *dp;
 
-	snprintf(full_path, sizeof(full_path), "%s/%s", sqos_opts.configs_path, APP_CONFIGS_PATH);
+	snprintf(full_path, sizeof(full_path), "%s/%s", sqos_opts.configs_path, subdir);
 
 	dp = opendir(full_path);
 	if (dp == NULL) {
@@ -318,15 +315,16 @@ void parse_app_configs(void)
 
 	while ((entry = readdir(dp))) {
 		if (is_json_file(entry->d_name)) {
+			char *contents;
 
-			snprintf(full_path, sizeof(full_path), "%s/%s", APP_CONFIGS_PATH, entry->d_name);
+			snprintf(full_path, sizeof(full_path), "%s/%s", subdir, entry->d_name);
 
 			LOG_INFO("processing: %s", full_path);
 
-			char *app_config = read_config_file(full_path);
-			if (app_config) {
-				__parse_app_config(app_config);
-				free(app_config);
+			contents = read_config_file(full_path);
+			if (contents) {
+				parse_fn(contents);
+				free(contents);
 			}
 		}
 	}
@@ -334,28 +332,28 @@ void parse_app_configs(void)
 }
 
 /*
- * Read qos mappings file.
+ * Iterate and read app config files.
+ */
+void parse_app_configs(void)
+{
+	parse_configs_dir(APP_CONFIGS_PATH, __parse_app_config);
+}
+
+/*
+ * Iterate and read qos mappings files.
  */
 void parse_qos_mappings(void)
 {
-	char *qos_mapping = read_config_file(QOS_MAPPINGS_FILE);
-	if (qos_mapping) {
-		__parse_qos_mappings(qos_mapping);
-		free(qos_mapping);
-	}
+	parse_configs_dir(QOS_MAPPINGS_PATH, __parse_qos_mappings);
 }
 
 
 /*
- * Read sched profiles file.
+ * Iterate and read sched profiles files.
  */
 void parse_sched_profiles(void)
 {
-	char *profiles = read_config_file(SCHED_PROFILES_FILE);
-	if (profiles) {
-		__parse_sched_profiles(profiles);
-		free(profiles);
-	}
+	parse_configs_dir(SCHED_PROFILES_PATH, __parse_sched_profiles);
 }
 
 void parse_all_configs(void)

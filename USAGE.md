@@ -69,12 +69,12 @@ Available profiles
 * interactive
 * qos
 
-profiles description can be found in `configs/sched_profiles.json`. These are
+profiles description can be found in `configs/sched_profiles/`. These are
 preliminary WIP descriptions.
 
 QoS Mappings
 ============
 
-QoS levels are mapping to sched_attr values in `configs/qos_mappings.json`. You
+QoS levels are mapping to sched_attr values in `configs/qos_mappings/`. You
 should be able to add any existing sched_attr name to the setup and the code
 will cope with applying it.

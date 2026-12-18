@@ -82,13 +82,23 @@ install: $(SCHEDQOS)
 	$(INSTALL) -d $(DESTDIR)$(BINDIR)
 	$(INSTALL_PROGRAM) $(SCHEDQOS) $(DESTDIR)$(BINDIR)/$(SCHEDQOS)
 	$(INSTALL) -d $(CONFIGSDIR)/app_configs
-	for config in $(shell ls ./configs/*.json);			\
+	$(INSTALL) -d $(CONFIGSDIR)/qos_mappings
+	$(INSTALL) -d $(CONFIGSDIR)/sched_profiles
+	for config in $(wildcard ./configs/*.json);			\
 	do								\
 		$(INSTALL_DATA) $$config $(CONFIGSDIR);			\
 	done
-	for config in $(shell ls ./configs/app_configs/*.json);		\
+	for config in $(wildcard ./configs/app_configs/*.json);		\
 	do								\
 		$(INSTALL_DATA) $$config $(CONFIGSDIR)/app_configs;	\
+	done
+	for config in $(wildcard ./configs/qos_mappings/*.json);	\
+	do								\
+		$(INSTALL_DATA) $$config $(CONFIGSDIR)/qos_mappings;	\
+	done
+	for config in $(wildcard ./configs/sched_profiles/*.json);	\
+	do								\
+		$(INSTALL_DATA) $$config $(CONFIGSDIR)/sched_profiles;	\
 	done
 
 uninstall:
