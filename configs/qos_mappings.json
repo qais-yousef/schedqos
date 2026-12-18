@@ -44,13 +44,5 @@
 			"SCHED_QOS_RAMPUP_MULTIPLIER": 0
 		}
 	},
-	"QOS_DEFAULT": {
-		"sched_policy": "SCHED_BATCH",
-		"sched_nice": 2,
-		"sched_runtime": 16000000,
-		"sched_util_max": 512,
-		"sched_qos": {
-			"SCHED_QOS_RAMPUP_MULTIPLIER": 0
-		}
-	}
+	"QOS_DEFAULT": "QOS_UTILITY"
 }

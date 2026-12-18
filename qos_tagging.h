@@ -27,6 +27,7 @@
  *	Tasks that don't mind prolonged delays
  */
 
+void create_qos_class_alias(const char *qos_tag, const char *target_tag);
 void parse_thread_qos_mapping_str(char *qos_tag, char *attr, char *value);
 void parse_thread_qos_mapping_int(char *qos_tag, char *attr, int value);
 void parse_thread_qos_mapping_sched_qos(char *qos_tag, char *qos_type, int64_t value, uint32_t cookie);

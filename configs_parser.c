@@ -108,6 +108,14 @@ static void __parse_qos_mappings(const char *json_string)
 
 	cJSON *qos_node = NULL;
 	cJSON_ArrayForEach(qos_node, root) {
+		if (cJSON_IsString(qos_node))
+			continue;
+
+		if (!cJSON_IsObject(qos_node)) {
+			LOG_ERROR("Invalid QoS Tag entry for %s", qos_node->string);
+			continue;
+		}
+
 		LOG_INFO("QoS Tag: %s", qos_node->string);
 
 		cJSON *attr = NULL;
@@ -125,6 +133,13 @@ static void __parse_qos_mappings(const char *json_string)
 			} else {
 				LOG_ERROR(" Unknown sched_attr type: %s", attr->string);
 			}
+		}
+	}
+
+	cJSON_ArrayForEach(qos_node, root) {
+		if (cJSON_IsString(qos_node)) {
+			LOG_INFO("QoS Tag Alias: %s -> %s", qos_node->string, qos_node->valuestring);
+			create_qos_class_alias(qos_node->string, qos_node->valuestring);
 		}
 	}
 

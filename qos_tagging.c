@@ -191,6 +191,28 @@ static void log_thread_attr(pid_t pid)
 	}
 }
 
+void create_qos_class_alias(const char *qos_tag, const char *target_tag)
+{
+	struct qos_class *target;
+	struct qos_class *alias;
+
+	target = lookup_qos_class(target_tag);
+	if (!target) {
+		LOG_ERROR("Cannot alias %s: target QoS Class %s doesn't exist",
+			  qos_tag, target_tag);
+		return;
+	}
+
+	alias = lookup_or_create_qos_class(qos_tag);
+	if (!alias)
+		return;
+
+	alias->sa = target->sa;
+	memcpy(alias->qos, target->qos, sizeof(alias->qos));
+
+	LOG_INFO("Aliased QoS Class %s -> %s", qos_tag, target_tag);
+}
+
 void parse_thread_qos_mapping_str(char *qos_tag, char *attr, char *value)
 {
 	struct qos_class *class = lookup_or_create_qos_class(qos_tag);
